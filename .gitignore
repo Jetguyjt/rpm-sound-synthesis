@@ -1,0 +1,17 @@
+# Python environment
+.venv/
+# Python cache
+__pycache__/
+*.pyc
+# Mac system files
+.DS_Store
+# Raw and generated media/data should stay local for now
+data/raw_recordings/*
+data/processed_audio/*
+outputs/*
+media/*
+# Keep folder placeholders
+!data/raw_recordings/.gitkeep
+!data/processed_audio/.gitkeep
+!outputs/**/.gitkeep
+!media/**/.gitkeep
