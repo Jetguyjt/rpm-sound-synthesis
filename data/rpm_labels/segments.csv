@@ -1,0 +1,10 @@
+file_name,rpm,segment_start_s,segment_end_s,kind,notes
+idle.wav,600,3,5,held,idle hold; rpm inferred from ~40Hz firing peak (40*15)
+1000rpm.wav,1000,3,8.3,held,steady hold to end of clip
+1500rpm.wav,1500,4,8,held,steady hold
+2000rpm.wav,2000,4,8,held,steady hold
+2500rpm.wav,2500,5,9,held,steady hold
+3000rpm.wav,3000,6,12,held,steady hold
+3500rpm.wav,3500,7,13,held,steady hold
+4000rpm.wav,4000,5,11,held,steady hold; soft-limiter ceiling - highest RPM available
+in cabin pull.wav,sweep,0,28.4,sweep,in-cabin acceleration sweep; not a single RPM

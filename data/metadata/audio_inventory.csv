@@ -1,1 +1,10 @@
 file_name,spoken_rpm,car,recording_device,quality_notes,usable_for_first_analysis,location,recording_condition,duration_seconds
+idle.MOV,idle,Cadillac CT5-V Blackwing,iPhone,steady idle; firing peak ~40Hz implies ~600rpm,yes,unknown,stationary idle,6.1
+1000rpm.MOV,1000,Cadillac CT5-V Blackwing,iPhone,clean held rev to end of clip; firing ~69Hz,yes,unknown,stationary held rev,8.3
+1500rpm.MOV,1500,Cadillac CT5-V Blackwing,iPhone,steady hold 4-8s; firing ~99Hz,yes,unknown,stationary held rev,9.9
+2000rpm.MOV,2000,Cadillac CT5-V Blackwing,iPhone,steady hold 4-8s; firing ~138Hz,yes,unknown,stationary held rev,11.8
+2500rpm.MOV,2500,Cadillac CT5-V Blackwing,iPhone,steady hold 5-9s; firing ~164Hz; strong 8th order,yes,unknown,stationary held rev,12.3
+3000rpm.MOV,3000,Cadillac CT5-V Blackwing,iPhone,steady hold 6-12s; firing ~204Hz,yes,unknown,stationary held rev,16.3
+3500rpm.MOV,3500,Cadillac CT5-V Blackwing,iPhone,steady hold 7-13s; firing ~231Hz,yes,unknown,stationary held rev,17.4
+4000rpm.MOV,4000,Cadillac CT5-V Blackwing,iPhone,steady hold 5-11s; firing ~267Hz; soft-limiter ceiling,yes,unknown,stationary held rev,12.8
+in cabin pull.MOV,sweep,Cadillac CT5-V Blackwing,iPhone,in-cabin acceleration; harmonic stack sweeps; not single RPM,maybe,in car,driving acceleration,28.4
