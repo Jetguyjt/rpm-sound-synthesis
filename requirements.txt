@@ -3,5 +3,6 @@ scipy
 matplotlib
 pandas
 soundfile
+sounddevice
 jupyter
 ipykernel

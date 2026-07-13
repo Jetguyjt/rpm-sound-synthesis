@@ -83,3 +83,7 @@ Limitations:
 Next (phase 3): actually build the synth. stack harmonics locked to rpm/15, set
 each harmonic's loudness from what I measured, and compare generated vs real by
 ear and by overlaying the ffts.
+
+- built program to play sound at RPM
+- only plays sound as RPM / 15
+  - sounds nothing like the engine, so the other peaks in the fft's matter a lot more than i initially thought. they aren't just noise
