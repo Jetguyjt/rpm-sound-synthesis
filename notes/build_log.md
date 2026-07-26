@@ -84,6 +84,81 @@ Next (phase 3): actually build the synth. stack harmonics locked to rpm/15, set
 each harmonic's loudness from what I measured, and compare generated vs real by
 ear and by overlaying the ffts.
 
-- built program to play sound at RPM
-- only plays sound as RPM / 15
-  - sounds nothing like the engine, so the other peaks in the fft's matter a lot more than i initially thought. they aren't just noise
+## Phase 3 Notes
+
+built the synth (src/synth.py) - an rpm slider that plays sound live. first
+version was dumb simple: sine at rpm/15 plus a few harmonics on top with
+loudness i basically made up. sounded like one of those party blowout whistles.
+nothing like an engine. that's when it actually clicked that the other fft peaks
+aren't noise sitting next to the "real" sound - they ARE the sound. so i had to
+actually understand the harmonics.
+
+### the harmonics, what i figured out
+
+the exhaust note is a stack, not one tone. it's the firing frequency (rpm/15)
+plus a whole ladder of tones above and below it, evenly spaced.
+
+why they're spaced the way they are: the engine's real repeat cycle is TWO crank
+revolutions - that's how long until the same cylinder fires into the same pipe
+again, everything identical. so the slowest thing that repeats is once per 2 revs
+= rpm/120 hz, and every peak in the fft has to sit at a multiple of that. the
+strong peaks are the whole "engine orders" (multiples of rpm/60), and the firing
+frequency is the 4th one. but there's also weaker stuff halfway between them (the
+half-orders, rpm/120 spacing) - if all 8 cylinders were perfectly identical those
+would cancel, but they're not (slightly different fueling, exhaust runner
+lengths, the crossplane firing order), so the half-orders are real and they're a
+big part of why a v8 sounds lumpy/burbly instead of smooth.
+
+two things i didn't expect:
+- the loudness of each harmonic is NOT fixed. at low rpm the firing frequency
+  totally dominates and the sound is pretty clean. as rpm climbs the whole thing
+  lights up - the lower orders (rumble) and the upper ones (rasp) both come alive.
+  the "brightness" (how much energy is up high) climbs way faster than the pitch.
+  at 1000 only ~3% of the energy is above 300hz, by 3000 it's ~50%. that's the
+  "supporting parts screaming as you push it" feeling.
+- there's a resonance around 330hz that stays put (the exhaust plumbing itself -
+  the pipe length doesn't change with rpm). whatever harmonic passes through it
+  gets boosted, so around 2500-3000 rpm there's this scream in the mids where a
+  harmonic lands right on it. at 2500 that resonance peak is actually LOUDER than
+  the firing frequency.
+
+### the journey to something that sounds real
+
+went through a bunch of bad versions, each one fixing what the last got wrong:
+- pure harmonic stack -> blowout whistle
+- added noise bursts to fake the exhaust "chuff" -> sounded like bees buzzing
+- hand-tuned the harmonic loudness by hand -> hollow, like a dentist drill
+- finally stopped guessing: made the synth measure the actual recipe straight off
+  the recordings when it starts up. for each rpm it pulls every harmonic's
+  loudness AND its phase (where in its cycle it starts), plus how much airy noise
+  the clip has. the slider just blends between the measured recipes.
+
+the phase thing was the real unlock. two sounds can have the exact same harmonic
+loudnesses but line up differently in time and look/sound completely different.
+the real waveform is a sharp punch on every firing because all the harmonics peak
+together at that instant. random phases = shapeless hum. using the measured
+phases made the generated waveform actually track the real one shape for shape
+(overlaid them in reference/ to check). that one change moved it from
+"unrecognizable fuzz" to "yeah that's the same waveform".
+
+### checking it
+
+wrote a compare loop that renders the synth at each rpm and lines it up against
+the real clip: loudness matches to ~2%, the brightness curve matches (low ->
+peaks mid -> comes back down), the harmonic ladder matches, and the waveforms
+correlate 0.5-0.83 once aligned. full math writeup in how_it_works.md. still not
+perfect - the real transients punch a little harder than mine, and it's all
+extrapolation above 4000 since i have no data up there.
+
+## the car version
+
+live_synth.py - drives the synth off my actual car instead of the slider. reads
+live rpm off the obd2 port with an obdlink ex (~50x a second) and plays the
+matching sound out the laptop speakers (or the car bluetooth).
+
+my civic and the blackwing don't share an idle or a redline, so it maps my rev
+range onto the blackwing's - a straight line through both idle points and both
+redline points. that way my idle sounds like its idle and my redline sounds like
+its redline, and everything in between scales linearly. civic redlines at 6600,
+blackwing at 6500, and the blackwing idle (600 rpm) i actually got from my idle
+recording, not a spec sheet. full writeup in how_live_synth_works.md.

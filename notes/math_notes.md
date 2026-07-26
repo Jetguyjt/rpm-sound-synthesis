@@ -57,13 +57,51 @@ of ~40 Hz means the idle speed is about 40 * 15 = 600 rpm.
 ## the spectrum is a stack, not a tone
 
 the exhaust isn't a single frequency. the fft of each clip comes out as a whole
-ladder of evenly spaced peaks, not one spike. the spacing is basically the crank
-rotation rate (rpm/60) and the peaks sit at multiples of it - the firing
-frequency (rpm/15) is the 4th rung. you can see the full ladder in the
-all_detected_peaks column of the csv and in the *_fft_peaks.png plots.
+ladder of evenly spaced peaks, not one spike. see the all_detected_peaks column
+of the csv and the *_fft_peaks.png plots.
 
-that stack of harmonics is what makes it sound like an exhaust and not a beep, so
-recreating it - a bank of harmonics tied to rpm - is the job in phase 3.
+the strong peaks sit at the "engine orders" - multiples of the crank rotation
+rate (rpm/60) - and the firing frequency (rpm/15) is the 4th order. so far so
+good. but looking closer there's also weaker stuff sitting HALFWAY between those,
+at multiples of rpm/120. the reason is the engine's real repeat period is 2 whole
+revolutions (720 degrees of crank), not 1 - that's when the same cylinder fires
+into the same pipe again. fourier says a signal that repeats every T seconds can
+only hold frequencies at multiples of 1/T, and here T = 2 revs = 120/rpm seconds,
+so the true fundamental is rpm/120. if all 8 cylinders were identical the odd
+multiples would cancel and you'd only see the whole orders. they're not identical
+(fueling, runner lengths, crossplane firing order), so the half-orders survive,
+and they're a big chunk of the v8 burble.
+
+so in the synth i index everything by k where partial k is at k*(rpm/120):
+firing = k8, 2x firing = k16, etc.
+
+## the harmonic loudness is NOT fixed (this surprised me)
+
+i first assumed each harmonic had a set loudness and the whole stack just slid up
+in frequency with rpm. wrong. two things:
+
+- the sound gets brighter faster than it gets higher. at low rpm the firing
+  frequency dominates and it's clean. as rpm climbs the lower orders (rumble) and
+  the upper ones (rasp) both come up relative to firing. measured it as "fraction
+  of energy above 300 hz": 1000 rpm ~3%, 2500 ~42%, 3000 ~49%, back to ~23% at
+  4000. rises, peaks in the mids, comes back down.
+- there's a resonance around 330 hz that stays put in absolute frequency (it's the
+  exhaust pipe/plumbing, which doesn't change length with rpm). whatever harmonic
+  happens to land near 330 gets boosted. at 2500 rpm the 8th order (2x firing) is
+  right at ~330 and becomes the loudest peak in the whole clip - louder than the
+  firing frequency itself. that's the mid-range scream.
+
+so the recipe has to be measured per rpm, not assumed. that's exactly what the
+synth does - see how_it_works.md.
+
+## phase matters as much as loudness
+
+the fft peak heights only tell you HOW MUCH of each frequency. they don't tell
+you where in its cycle each one starts (the phase). and phase is what sets the
+shape of the waveform. the real exhaust waveform is a sharp punch on every firing
+because all the harmonics reach their peak at the same instant. same peak heights
+with random phases = a shapeless drone. so the synth measures the phase of every
+harmonic too, not just its loudness.
 
 ## the ceiling problem
 
