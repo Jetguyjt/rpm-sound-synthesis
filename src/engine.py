@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from scipy.ndimage import median_filter
-from scipy.signal import lfilter
+from scipy.signal import butter, sosfilt, sosfilt_zi
 
 SR = 44100
 BLOCK = 512
@@ -26,9 +26,9 @@ KMAX = 48                       # partials, half-order spacing (k=8 = firing)
 K = np.arange(1, KMAX + 1)
 N_PERIODS = 6                   # analysis window length, in full engine cycles
 
-LP_B = [0.10]                   # lowpass for the rumble part of the noise
-LP_A = [1.0, -0.90]             # dark - the real texture is smooth, not hissy
-BED_RMS = 0.23                  # rms of the raw noise bed (for normalizing)
+# noise bed bands (Hz). the bed is shaped per rpm from the measured floor
+# spectrum instead of one fixed lowpass
+NOISE_BANDS = [(20, 150), (150, 400), (400, 900), (900, 2500), (2500, 8000)]
 
 AUDIO = Path(__file__).resolve().parent.parent / "data" / "processed_audio"
 
@@ -99,6 +99,33 @@ def _extract_clip(seg, sr, rpm):
     return amps, phases, resid_rms, corr, base
 
 
+def _noise_floor_bands(seg, sr, base):
+    """Broadband floor per band, harmonics excluded, wind gusts discounted.
+
+    The old estimate (total residual rms) scooped up wind gusts and everything
+    the tonal stack missed, which is why the synth came out too hissy. This
+    one reads the actual floor between the comb peaks: running median over
+    frequency kills the peaks, and taking a low percentile across 1 s chunks
+    throws away moments where wind buffets the mic. Exhaust turbulence in a
+    held rev is steady, gusts aren't."""
+    n = sr
+    hop = n // 2
+    w = np.hanning(n)
+    wpow = np.mean(w ** 2)
+    df = sr / n
+    med_bins = max(3, int(round(2.5 * base / df)) | 1)
+    f = np.fft.rfftfreq(n, 1 / sr)
+
+    per_chunk = []
+    for s0 in range(0, len(seg) - n + 1, hop):
+        mag2 = np.abs(np.fft.rfft(seg[s0:s0 + n] * w)) ** 2
+        floor = median_filter(mag2, size=med_bins, mode="nearest")
+        ms = [2.0 * floor[(f >= a) & (f < b)].sum() / (n * n * wpow)
+              for a, b in NOISE_BANDS]
+        per_chunk.append(ms)
+    return np.sqrt(np.percentile(np.array(per_chunk), 30, axis=0))
+
+
 def _fit_pipe_filter(amp_t, bases):
     """Estimate the exhaust plumbing's fixed-frequency coloration.
 
@@ -146,13 +173,14 @@ def build_table(audio_dir=AUDIO, verbose=False):
         seg = xx[int(a * sr):int(b * sr)]
         seg = seg - seg.mean()
         amps, phases, resid, corr, base = _extract_clip(seg, sr, rpm)
+        bands = _noise_floor_bands(seg, sr, base)
         amp_t.append(amps)
         phi_t.append(phases)
-        noise_t.append(resid)
+        noise_t.append(bands)
         base_t.append(base)
         if verbose:
             print(f"  {rpm:5d} rpm: base {base:6.2f} Hz  fit r={corr:.2f}  "
-                  f"noise {resid:.3f}")
+                  f"floor rms {np.sqrt((bands**2).sum()):.4f}  (old resid {resid:.3f})")
 
     filt_f, filt_h = _fit_pipe_filter(amp_t, base_t)
     src_t = [amps / np.interp(K * base, filt_f, filt_h)
@@ -223,9 +251,18 @@ class EngineSound:
         self.cur_rot = r
         self.phase = 0.0
         self.phi = self.phases_for(start_rpm).copy()
-        self.lp_zi = np.zeros(1)
         self.wob = 0.0              # slow rpm wobble (never a perfect tone)
         self.aj = 0.0               # slow cycle-to-cycle loudness unevenness
+
+        # noise filterbank: one bandpass per measured band, white noise in,
+        # each band scaled to the floor level measured off the clips
+        self.band_sos = [butter(2, band, "bandpass", fs=SR, output="sos")
+                         for band in NOISE_BANDS]
+        self.band_zi = [sosfilt_zi(s) * 0.0 for s in self.band_sos]
+        rng = np.random.default_rng(0)
+        test = rng.standard_normal(2 * SR)
+        self.band_norm = np.array(
+            [np.sqrt(np.mean(sosfilt(s, test) ** 2)) for s in self.band_sos])
 
     # ---- recipe lookup ----
 
@@ -283,12 +320,15 @@ class EngineSound:
             for i, k in enumerate(K):
                 tonal += amps[i] * np.sin((k / 2.0) * ph + self.phi[i])
 
-            # broadband turbulence at the measured level, pulsed at firing
+            # broadband turbulence shaped like the measured floor, pulsed at firing
             nz = np.random.randn(frames)
-            low, self.lp_zi = lfilter(LP_B, LP_A, nz, zi=self.lp_zi)
-            bed = (low + 0.05 * nz) / BED_RMS
+            bands = self.noise_for(rpm)
+            bed = np.zeros(frames)
+            for i, s in enumerate(self.band_sos):
+                y, self.band_zi[i] = sosfilt(s, nz, zi=self.band_zi[i])
+                bed += y * (bands[i] / self.band_norm[i])
             fire = np.exp(2.5 * (np.cos(4 * ph) - 1.0))
-            sig = tonal + self.noise_for(rpm) * self.noise * bed * (0.75 + 0.25 * fire)
+            sig = tonal + self.noise * bed * (0.75 + 0.25 * fire)
 
             # cycle-to-cycle unevenness: some bangs land harder than others
             self.aj = 0.85 * self.aj + 0.15 * np.random.randn()
