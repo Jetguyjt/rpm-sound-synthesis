@@ -19,12 +19,15 @@ the big one is the windy sound. these were recorded outside on a phone, so
 there's a constant airy/windy hiss baked into every clip - wind moving across the
 mic, road, background. problem is real exhaust has its own airy turbulence too
 (gas rushing past the valves and down the pipe), and to a phone mic the two are
-basically the same thing: broadband noise with no pitch. i can't cleanly pull
-them apart. so when the synth measures "how much noise is in this clip" it's
-scooping up both, and the generated sound ends up with too much of that windy /
-staticy layer. some of it is genuinely the exhaust, some is just wind on the mic,
-and i'm treating it all as the sound. that's probably the single biggest reason
-it still reads a little "fake" - it's hissier than the real thing should be.
+basically the same thing: broadband noise with no pitch.
+
+(phase 4 update: mostly beaten. the fix wasn't separating wind from exhaust -
+still can't - it was measuring the noise floor properly (between the harmonic
+peaks instead of "everything the tonal stack missed") and discounting gusts by
+taking a low percentile over time, since held-rev turbulence is steady and
+gusts aren't. hf% now sits within a point or two of the real clips instead of
+2x over. what remains: any STEADY wind in a clip is still counted as exhaust
+turbulence - only the gusty part gets thrown out.)
 
 other stuff:
 - the iphone mic isn't calibrated and almost certainly has auto gain control, so
@@ -38,7 +41,9 @@ other stuff:
   rev range is extrapolation, not measurement.
 - rpm labels are just me reading the tach out loud, so every clip is off by a few
   percent from what i said.
-- the synth still can't quite match the real transients - the real exhaust punches
-  harder on each firing than mine does. and at 2500-3000 the loudest peak in the
-  real clip is the resonance, but mine sometimes keeps the firing frequency on top
-  instead. close but not exact.
+- the synth still can't quite match the real transients at 2000 - the real
+  exhaust there punches harder than mine (crest 4.45 vs 3.3). above 3000 the
+  crest comparison is muddied by the agc squashing the real peaks.
+- load response and overrun pops are heuristic - nothing was recorded under
+  load, so those layers have no measurement behind them, just physics
+  direction and ear.

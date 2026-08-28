@@ -162,3 +162,73 @@ redline points. that way my idle sounds like its idle and my redline sounds like
 its redline, and everything in between scales linearly. civic redlines at 6600,
 blackwing at 6500, and the blackwing idle (600 rpm) i actually got from my idle
 recording, not a spec sheet. full writeup in how_live_synth_works.md.
+
+## Phase 4 Notes
+
+went after the two things my ears kept flagging (the hiss and the top end being
+soft) plus a pile of stuff the compare numbers pointed at. checked the compare
+loop in as src/compare.py first so every change had a number attached.
+
+### the hiss, finally
+
+turns out the noise measurement was the problem, not the noise synthesis. i was
+calling "noise" everything the 48 partials didn't explain - which includes wind
+gusts hitting the mic. new way: read the actual floor between the harmonic peaks
+(running median over frequency kills the peaks), split it into 5 bands, and take
+a low percentile across 1s chunks - real turbulence in a held rev is steady,
+wind gusts aren't, so the percentile throws them out. comes out 10-35% quieter
+than the old estimate and almost all of it lives below 400hz. the synth then
+shapes white noise through a matching filterbank instead of one fixed lowpass.
+hf% at 1000rpm went from 5.5 to 2.8 against the real clip's 2.5. it was
+literally 2x too hissy before.
+
+### the pipe doesn't move
+
+the 330-410 resonance is the exhaust plumbing, fixed in absolute frequency. but
+i had it baked into each rpm's recipe, so interpolating 2500->3000 dragged the
+bump from 329 to 409 like it was glued to the harmonic. split it out: per clip,
+smooth the log-amps and pool the leftover bumps across all clips by absolute
+frequency - repeatable structure survives (boosts near 425/800/975, dips near
+350/650/880). recipes now store the engine source with the pipe divided out and
+the pipe gets multiplied back in at play time. measured the fix: the 2x-firing
+partial now dips ~20% crossing the 360-375 trough instead of staying boosted the
+whole way through. also means above 4000 the pipe color stays put instead of
+pitching up with the recipe.
+
+### bangs that land uneven
+
+measured the cycle-to-cycle spread of the firing bangs off the clips: 0.14-0.35,
+rising with rpm. every firing now gets its own gain drawn from that spread
+(uniform not gaussian, so the crest doesn't grow with window length; capped at
+0.25 because the measurement gets polluted by slicing drift at high rpm). crest
+at 2000-3000 came up from ~3.0 flat to 3.3-3.7 vs real 4.0-4.5. 3500/4000 read
+hot now, but those are the loudest clips = the ones the phone agc squashed, so
+i'm not chasing that number.
+
+### load + overrun
+
+the car knows its own load, so live_synth now reads pid 0x04 alongside rpm and
+the synth tilts with it - more load, brighter and harder. and lifting off from
+up high (load ~0 + revs falling) fades in overrun pops: sparse impulses gating
+bursts of low-mid noise while the tonal stack darkens. both are heuristic - i
+have no recordings under load - marked as such everywhere. the --test sweep
+fakes load from the slope so you can hear it at a desk, and the slider app got
+a load slider and a pops checkbox. demo wavs in outputs/.
+
+### mining the pull
+
+tracked rpm through the whole in-cabin pull (comb score on the half-order
+ladder + viterbi, anchored at the idle start - the harmonic families are
+genuinely ambiguous in-cabin and continuity from the known idle is what pins
+the right one; double-checked with a peak decode at the loudest point, 7 clean
+comb hits vs 3 for the rival interpretation). hoped it would give me recipe
+data above 4000. it doesn't - the pull only reaches ~3340. but driving the
+synth along the tracked trajectory gives the first dynamic comparison, and the
+spectrogram contours line up (reference/pull_compare_spectrograms.png). the
+trajectory is in data/rpm_labels/pull_rpm.csv.
+
+### small stuff
+
+recipes cache to outputs/recipes_cache.npz, re-measured only when the wavs or
+engine.py change - startup is instant now. compare overlays align at best lag
+before plotting so you can actually see the pulse-for-pulse tracking.
