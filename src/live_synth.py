@@ -58,8 +58,10 @@ def find_port():
 
 def status_line(car_rpm, muted):
     s = map_rpm(car_rpm)
+    tag = "   [muted]" if muted else (
+        "   [pops] " if eng.overrun > 0.5 else "          ")
     line = (f"\r  car {car_rpm:5.0f} rpm  ->  synth {s:5.0f} rpm"
-            f"  (firing {s / 15:5.1f} Hz){'   [muted]' if muted else '        '}")
+            f"  (firing {s / 15:5.1f} Hz)  load {eng.load * 100:3.0f}%{tag}")
     sys.stdout.write(line)
     sys.stdout.flush()
 
@@ -81,8 +83,13 @@ def run_test(seconds=None):
         for (t1, r1), (t2, r2) in zip(profile, profile[1:]):
             if t1 <= t <= t2:
                 rpm = r1 + (r2 - r1) * (t - t1) / max(t2 - t1, 1e-9)
+                slope = (r2 - r1) / max(t2 - t1, 1e-9)
                 break
         set_rpm(rpm)
+        # fake the load off the sweep's slope: climbing = on it, falling = lifted
+        eng.load = 0.85 if slope > 500 else (0.02 if slope < -500 else 0.35)
+        want = 1.0 if (slope < -800 and rpm > 1500) else 0.0
+        eng.overrun += (want - eng.overrun) * 0.15
         gain_step(VOLUME)
         status_line(rpm, muted=False)
         time.sleep(TICK)
@@ -108,6 +115,10 @@ def run_obd(port):
 
     last_ok = 0.0
     rpm = 0.0
+    tick = 0
+    load_ok = True
+    load_nulls = 0
+    hist = []                     # (t, rpm) for the overrun slope
     while True:
         r = conn.query(obd.commands.RPM)
         now = time.time()
@@ -115,6 +126,29 @@ def run_obd(port):
             rpm = float(r.value.magnitude)
             set_rpm(rpm)
             last_ok = now
+            hist.append((now, rpm))
+            while hist and now - hist[0][0] > 0.5:
+                hist.pop(0)
+
+        # engine load every 5th tick (rpm keeps priority on the bus)
+        tick += 1
+        if load_ok and tick % 5 == 0:
+            lr = conn.query(obd.commands.ENGINE_LOAD)
+            if lr.is_null():
+                load_nulls += 1
+                load_ok = load_nulls < 20    # this ecu doesn't serve it, stop asking
+            else:
+                load_nulls = 0
+                eng.load = float(lr.value.magnitude) / 100.0
+
+        # overrun: throttle shut and revs falling from up high
+        slope = 0.0
+        if len(hist) >= 2 and hist[-1][0] > hist[0][0]:
+            slope = (hist[-1][1] - hist[0][1]) / (hist[-1][0] - hist[0][0])
+        want = 1.0 if (eng.load < 0.08 and slope < -300
+                       and rpm > CIVIC_IDLE + 400) else 0.0
+        eng.overrun += (want - eng.overrun) * 0.15
+
         muted = (now - last_ok) > STALE_S
         gain_step(0.0 if muted else VOLUME)
         status_line(rpm, muted)

@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from scipy.ndimage import median_filter
-from scipy.signal import butter, hilbert, sosfilt, sosfilt_zi, sosfiltfilt
+from scipy.signal import butter, hilbert, lfilter, sosfilt, sosfilt_zi, sosfiltfilt
 
 SR = 44100
 BLOCK = 512
@@ -278,6 +278,11 @@ class EngineSound:
         self.gain = 1.0
         self.noise = 1.0            # 1.0 = the measured amount of noise
         self.harmonic = True
+        # the recordings are held free revs at light throttle, call that 0.35.
+        # more load = stronger firing = brighter/louder (heuristic - no
+        # under-load recordings to measure it from)
+        self.load = 0.35
+        self.overrun = 0.0          # 0..1, lift-throttle burble/pops
 
         # audio state
         r = start_rpm / 60.0
@@ -300,6 +305,12 @@ class EngineSound:
         test = rng.standard_normal(2 * SR)
         self.band_norm = np.array(
             [np.sqrt(np.mean(sosfilt(s, test) ** 2)) for s in self.band_sos])
+
+        # overrun pops: sparse impulses -> ~35 ms decaying envelope -> gates
+        # a burst of low-mid noise
+        self.pop_sos = butter(2, [120, 700], "bandpass", fs=SR, output="sos")
+        self.pop_zi = sosfilt_zi(self.pop_sos) * 0.0
+        self.pop_env_zi = np.zeros(1)
 
     # ---- recipe lookup ----
 
@@ -360,6 +371,11 @@ class EngineSound:
             self.phi = self.phi + 0.08 * d
 
             amps = self.amps_for(rpm)
+            # load tilt: more throttle = stronger firing = brighter. overrun
+            # counts as fully lifted
+            lt = self.load - 0.35 - 0.5 * self.overrun
+            if lt:
+                amps = amps * (1 + 0.55 * lt * np.clip((K - 8) / 16.0, 0, 1))
             tonal = np.zeros(frames)
             for i, k in enumerate(K):
                 tonal += amps[i] * np.sin((k / 2.0) * ph + self.phi[i])
@@ -372,7 +388,17 @@ class EngineSound:
                 y, self.band_zi[i] = sosfilt(s, nz, zi=self.band_zi[i])
                 bed += y * (bands[i] / self.band_norm[i])
             fire = np.exp(2.5 * (np.cos(4 * ph) - 1.0))
-            sig = tonal + self.noise * bed * (0.75 + 0.25 * fire)
+            sig = tonal + self.noise * (1 + 0.4 * lt) * bed * (0.75 + 0.25 * fire)
+
+            if self.overrun > 1e-3:
+                # unburnt fuel lighting off in the pipes: random pops
+                imp = ((np.random.rand(frames) < 14.0 * self.overrun / SR)
+                       * (0.5 + np.random.rand(frames)))
+                env, self.pop_env_zi = lfilter(
+                    [1.0], [1.0, -0.99935], imp, zi=self.pop_env_zi)
+                pn, self.pop_zi = sosfilt(self.pop_sos, np.random.randn(frames),
+                                          zi=self.pop_zi)
+                sig = sig + 1.2 * env * pn
 
             # per-firing unevenness: each bang lands a bit different, at the
             # spread measured off the clips. gain switches between bangs
@@ -394,7 +420,7 @@ class EngineSound:
 
             # plus a slow sway on top (mic distance / agc drift scale)
             self.aj = 0.85 * self.aj + 0.15 * np.random.randn()
-            sig = sig * (1 + 0.15 * self.aj)
+            sig = sig * (1 + 0.15 * self.aj) * (1 + 0.25 * lt)
         else:
             sig = 0.25 * np.sin(4 * ph)      # bare firing tone to compare
 

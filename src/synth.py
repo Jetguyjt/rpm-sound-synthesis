@@ -31,6 +31,14 @@ def on_harmonic():
     eng.harmonic = harmonic_var.get()
 
 
+def on_load(value):
+    eng.load = float(value)
+
+
+def on_overrun():
+    eng.overrun = 1.0 if overrun_var.get() else 0.0
+
+
 root = tk.Tk()
 root.title("rpm -> engine tone")
 
@@ -48,6 +56,14 @@ tk.Label(root, textvariable=readout, font=("Helvetica", 16)).pack(pady=6)
 harmonic_var = tk.BooleanVar(value=True)
 tk.Checkbutton(root, text="engine harmonics (off = bare firing tone)",
                variable=harmonic_var, command=on_harmonic).pack()
+
+tk.Label(root, text="load (0.35 = the free revs on the recordings)").pack(pady=(10, 0))
+tk.Scale(root, from_=0.0, to=1.0, resolution=0.05, orient="horizontal",
+         length=300, command=on_load, showvalue=False).set(0.35)
+
+overrun_var = tk.BooleanVar(value=False)
+tk.Checkbutton(root, text="overrun pops (lift-throttle burble)",
+               variable=overrun_var, command=on_overrun).pack()
 
 tk.Label(root, text="chuff / turbulence (1.0 = measured)").pack(pady=(10, 0))
 tk.Scale(root, from_=0.0, to=2.0, resolution=0.05, orient="horizontal",
