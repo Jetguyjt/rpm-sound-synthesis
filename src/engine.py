@@ -16,6 +16,7 @@ from pathlib import Path
 
 import numpy as np
 import soundfile as sf
+from scipy.ndimage import median_filter
 from scipy.signal import lfilter
 
 SR = 44100
@@ -98,8 +99,42 @@ def _extract_clip(seg, sr, rpm):
     return amps, phases, resid_rms, corr, base
 
 
+def _fit_pipe_filter(amp_t, bases):
+    """Estimate the exhaust plumbing's fixed-frequency coloration.
+
+    The resonance around 330-410 Hz belongs to the pipes, not the engine, so it
+    sits at the same absolute frequency in every clip while the partials slide
+    underneath it. Per clip: smooth the log-amps over ~180 Hz, keep the bumps.
+    The bumps, pooled across all clips in absolute frequency, are the filter."""
+    pts_f, pts_r = [], []
+    for amps, base in zip(amp_t, bases):
+        la = np.log(amps + 1e-9)
+        w = max(3, int(round(180.0 / base)) | 1)
+        pts_f.append(K * base)
+        pts_r.append(la - median_filter(la, size=w, mode="nearest"))
+    f = np.concatenate(pts_f)
+    r = np.concatenate(pts_r)
+
+    grid = np.arange(0.0, 1500.0, 25.0)
+    h = np.zeros_like(grid)
+    for i, g in enumerate(grid):
+        m = np.abs(f - g) < 37.5
+        if m.any():
+            h[i] = np.median(r[m])
+    # only trust the band where several clips' partials overlap
+    h[(grid < 150) | (grid > 1200)] = 0.0
+    k5 = np.hanning(5)
+    h = np.convolve(h, k5 / k5.sum(), mode="same")
+    return grid, np.exp(h)
+
+
 def build_table(audio_dir=AUDIO, verbose=False):
-    """Measure the recipe for every clip. Returns (rpms, amps, phases, noise, bases)."""
+    """Measure the recipe for every clip. Returns a dict of tables.
+
+    Amps are stored with the pipe filter divided OUT (the "source" recipe);
+    synthesis multiplies the filter back in at whatever rpm is being played,
+    so the resonance stays put in absolute frequency instead of getting
+    smeared by the rpm interpolation."""
     rpms = sorted(WINDOWS)
     amp_t, phi_t, noise_t, base_t = [], [], [], []
     for rpm in rpms:
@@ -118,8 +153,19 @@ def build_table(audio_dir=AUDIO, verbose=False):
         if verbose:
             print(f"  {rpm:5d} rpm: base {base:6.2f} Hz  fit r={corr:.2f}  "
                   f"noise {resid:.3f}")
-    return (np.array(rpms, float), np.array(amp_t), np.array(phi_t),
-            np.array(noise_t), np.array(base_t))
+
+    filt_f, filt_h = _fit_pipe_filter(amp_t, base_t)
+    src_t = [amps / np.interp(K * base, filt_f, filt_h)
+             for amps, base in zip(amp_t, base_t)]
+    return {
+        "rpms": np.array(rpms, float),
+        "amps": np.array(src_t),          # source recipe (pipe divided out)
+        "phases": np.array(phi_t),
+        "noise": np.array(noise_t),
+        "bases": np.array(base_t),
+        "filt_f": filt_f,
+        "filt_h": filt_h,
+    }
 
 
 def output_device():
@@ -155,8 +201,14 @@ class EngineSound:
         if announce:
             print("measuring harmonic recipes from the recordings...",
                   end=" ", flush=True)
-        self.rpms, self.amp_t, self.phi_t, self.noise_t, self.bases = \
-            build_table(audio_dir)
+        tab = build_table(audio_dir)
+        self.rpms = tab["rpms"]
+        self.amp_t = tab["amps"]
+        self.phi_t = tab["phases"]
+        self.noise_t = tab["noise"]
+        self.bases = tab["bases"]
+        self.filt_f = tab["filt_f"]
+        self.filt_h = tab["filt_h"]
         if announce:
             print("done")
 
@@ -185,8 +237,11 @@ class EngineSound:
         return j, w
 
     def amps_for(self, rpm):
+        # interpolate the source recipe, then put the pipe coloration back on
+        # at this rpm's actual partial frequencies
         j, w = self._bracket(rpm)
-        return self.amp_t[j] * (1 - w) + self.amp_t[j + 1] * w
+        src = self.amp_t[j] * (1 - w) + self.amp_t[j + 1] * w
+        return src * np.interp(K * rpm / 120.0, self.filt_f, self.filt_h)
 
     def noise_for(self, rpm):
         j, w = self._bracket(rpm)
