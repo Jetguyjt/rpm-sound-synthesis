@@ -146,7 +146,7 @@ phases made the generated waveform actually track the real one shape for shape
 wrote a compare loop that renders the synth at each rpm and lines it up against
 the real clip: loudness matches to ~2%, the brightness curve matches (low ->
 peaks mid -> comes back down), the harmonic ladder matches, and the waveforms
-correlate 0.5-0.83 once aligned. full math writeup in how_it_works.md. still not
+correlate 0.5-0.83 once aligned. still not
 perfect - the real transients punch a little harder than mine, and it's all
 extrapolation above 4000 since i have no data up there.
 
@@ -161,7 +161,7 @@ range onto the blackwing's - a straight line through both idle points and both
 redline points. that way my idle sounds like its idle and my redline sounds like
 its redline, and everything in between scales linearly. civic redlines at 6600,
 blackwing at 6500, and the blackwing idle (600 rpm) i actually got from my idle
-recording, not a spec sheet. full writeup in how_live_synth_works.md.
+recording, not a spec sheet.
 
 ## Phase 4 Notes
 

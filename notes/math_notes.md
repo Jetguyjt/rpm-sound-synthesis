@@ -92,7 +92,7 @@ in frequency with rpm. wrong. two things:
   firing frequency itself. that's the mid-range scream.
 
 so the recipe has to be measured per rpm, not assumed. that's exactly what the
-synth does - see how_it_works.md.
+synth does at startup (src/engine.py).
 
 ## phase matters as much as loudness
 

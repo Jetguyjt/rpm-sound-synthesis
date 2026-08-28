@@ -1,16 +1,11 @@
-"""Core engine-sound synthesizer, resynthesized from the recordings.
+"""Engine-sound core. synth.py (slider) and live_synth.py (obd) are thin
+front-ends on top of EngineSound.
 
-This is the flagship: the slider app (synth.py), the live-OBD app
-(live_synth.py), and anything else are thin front-ends on top of `EngineSound`.
-Improvements to the sound go here, once, and every front-end inherits them.
-
-At startup EngineSound measures, for each recorded rpm, the amplitude AND phase
-of every partial in the half-order comb (partial k sits at k*(rpm/120); the
-firing frequency is k=8), plus how much broadband noise the real clip has. Then
-`render`/`callback` blend that measured recipe at whatever rpm is asked for.
-
-The phases matter as much as the amplitudes: the real waveform is a coherent
-pressure pulse because the partials are phase-aligned. See how_it_works.md.
+At startup this measures, per recorded rpm, the amplitude and phase of every
+partial in the half-order comb (partial k sits at k*(rpm/120), firing is k=8)
+plus the noise floor per band; render/callback blend that measured recipe at
+whatever rpm is asked for. The phases matter as much as the amplitudes - the
+real waveform is a coherent pressure pulse because the partials line up.
 """
 from pathlib import Path
 

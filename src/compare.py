@@ -1,5 +1,5 @@
 """Real vs generated check. Renders the synth at each clip's true rpm and
-scores it against the real recording (metrics from how_it_works.md section 7).
+scores it against the real recording.
 
     python src/compare.py            # print the table
     python src/compare.py --save     # also write wavs + overlay plots to reference/

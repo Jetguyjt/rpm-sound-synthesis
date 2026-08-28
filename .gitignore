@@ -5,6 +5,8 @@ __pycache__/
 *.pyc
 # notebook autosaves
 .ipynb_checkpoints/
+# local-only notes
+private/
 # Mac system files
 .DS_Store
 # Raw and generated media/data should stay local for now
