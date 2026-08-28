@@ -31,6 +31,7 @@ N_PERIODS = 6                   # analysis window length, in full engine cycles
 NOISE_BANDS = [(20, 150), (150, 400), (400, 900), (900, 2500), (2500, 8000)]
 
 AUDIO = Path(__file__).resolve().parent.parent / "data" / "processed_audio"
+CACHE = Path(__file__).resolve().parent.parent / "outputs" / "recipes_cache.npz"
 
 # clip -> (file, exhaust window start, end)  (end None = to end of clip)
 WINDOWS = {
@@ -170,6 +171,22 @@ def _fit_pipe_filter(amp_t, bases):
 
 
 def build_table(audio_dir=AUDIO, verbose=False):
+    """Measured recipes, cached. Re-measures when the wavs or this file change."""
+    keys = ("rpms", "amps", "phases", "noise", "bases", "cv", "filt_f", "filt_h")
+    stamp = np.array([max((audio_dir / f).stat().st_mtime
+                          for f, _, _ in WINDOWS.values()),
+                      Path(__file__).stat().st_mtime])
+    if audio_dir == AUDIO and CACHE.exists():
+        z = np.load(CACHE)
+        if "stamp" in z and np.array_equal(z["stamp"], stamp):
+            return {k: z[k] for k in keys}
+    tab = _measure_all(audio_dir, verbose)
+    if audio_dir == AUDIO:
+        np.savez(CACHE, stamp=stamp, **tab)
+    return tab
+
+
+def _measure_all(audio_dir, verbose=False):
     """Measure the recipe for every clip. Returns a dict of tables.
 
     Amps are stored with the pipe filter divided OUT (the "source" recipe);
