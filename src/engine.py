@@ -17,7 +17,7 @@ from pathlib import Path
 import numpy as np
 import soundfile as sf
 from scipy.ndimage import median_filter
-from scipy.signal import butter, sosfilt, sosfilt_zi
+from scipy.signal import butter, hilbert, sosfilt, sosfilt_zi, sosfiltfilt
 
 SR = 44100
 BLOCK = 512
@@ -126,6 +126,20 @@ def _noise_floor_bands(seg, sr, base):
     return np.sqrt(np.percentile(np.array(per_chunk), 30, axis=0))
 
 
+def _firing_cv(seg, sr, base):
+    """Cycle-to-cycle spread of the firing bangs (std/mean of per-firing
+    envelope peaks, slow drift removed). Real bangs land uneven - measured at
+    0.14-0.35 across the clips, rising with rpm."""
+    f0 = 8 * base
+    sos = butter(2, [0.6 * f0, 3.5 * f0], "bandpass", fs=sr, output="sos")
+    env = np.abs(hilbert(sosfiltfilt(sos, seg)))
+    p = sr / f0
+    peaks = np.array([env[int(i * p):int((i + 1) * p)].max()
+                      for i in range(int(len(env) / p))])
+    slow = median_filter(peaks, size=15, mode="nearest")
+    return float(np.std(peaks - slow) / np.mean(peaks))
+
+
 def _fit_pipe_filter(amp_t, bases):
     """Estimate the exhaust plumbing's fixed-frequency coloration.
 
@@ -163,7 +177,7 @@ def build_table(audio_dir=AUDIO, verbose=False):
     so the resonance stays put in absolute frequency instead of getting
     smeared by the rpm interpolation."""
     rpms = sorted(WINDOWS)
-    amp_t, phi_t, noise_t, base_t = [], [], [], []
+    amp_t, phi_t, noise_t, base_t, cv_t = [], [], [], [], []
     for rpm in rpms:
         fname, a, b = WINDOWS[rpm]
         xx, sr = sf.read(audio_dir / fname)
@@ -178,6 +192,7 @@ def build_table(audio_dir=AUDIO, verbose=False):
         phi_t.append(phases)
         noise_t.append(bands)
         base_t.append(base)
+        cv_t.append(_firing_cv(seg, sr, base))
         if verbose:
             print(f"  {rpm:5d} rpm: base {base:6.2f} Hz  fit r={corr:.2f}  "
                   f"floor rms {np.sqrt((bands**2).sum()):.4f}  (old resid {resid:.3f})")
@@ -191,6 +206,7 @@ def build_table(audio_dir=AUDIO, verbose=False):
         "phases": np.array(phi_t),
         "noise": np.array(noise_t),
         "bases": np.array(base_t),
+        "cv": np.array(cv_t),
         "filt_f": filt_f,
         "filt_h": filt_h,
     }
@@ -235,6 +251,7 @@ class EngineSound:
         self.phi_t = tab["phases"]
         self.noise_t = tab["noise"]
         self.bases = tab["bases"]
+        self.cv_t = tab["cv"]
         self.filt_f = tab["filt_f"]
         self.filt_h = tab["filt_h"]
         if announce:
@@ -252,7 +269,10 @@ class EngineSound:
         self.phase = 0.0
         self.phi = self.phases_for(start_rpm).copy()
         self.wob = 0.0              # slow rpm wobble (never a perfect tone)
-        self.aj = 0.0               # slow cycle-to-cycle loudness unevenness
+        self.aj = 0.0               # slow loudness sway (mic distance, drift)
+        self.fire_ph = 0.0          # unwrapped rev phase, for counting firings
+        self.fire_idx = -1
+        self.fire_gain = 1.0
 
         # noise filterbank: one bandpass per measured band, white noise in,
         # each band scaled to the floor level measured off the clips
@@ -284,6 +304,10 @@ class EngineSound:
         j, w = self._bracket(rpm)
         return self.noise_t[j] * (1 - w) + self.noise_t[j + 1] * w
 
+    def cv_for(self, rpm):
+        j, w = self._bracket(rpm)
+        return self.cv_t[j] * (1 - w) + self.cv_t[j + 1] * w
+
     def phases_for(self, rpm):
         return self.phi_t[int(np.argmin(np.abs(self.rpms - rpm)))]
 
@@ -303,7 +327,10 @@ class EngineSound:
         # slight rpm wobble - a held rev drifts, it's never a pure tone
         self.wob = 0.95 * self.wob + 0.05 * np.random.randn()
         rot = np.linspace(start, end, frames) * (1 + 0.02 * self.wob)
-        ph = self.phase + np.cumsum(2 * np.pi * rot / SR)
+        cum = np.cumsum(2 * np.pi * rot / SR)
+        ph = self.phase + cum
+        phu = self.fire_ph + cum        # unwrapped copy, counts firings
+        self.fire_ph = phu[-1]
         # partials run at (k/2)*ph, so the full cycle is 4*pi of ph - wrapping
         # at 2*pi would sign-flip every odd (half-order) partial
         self.phase = ph[-1] % (4 * np.pi)
@@ -330,9 +357,27 @@ class EngineSound:
             fire = np.exp(2.5 * (np.cos(4 * ph) - 1.0))
             sig = tonal + self.noise * bed * (0.75 + 0.25 * fire)
 
-            # cycle-to-cycle unevenness: some bangs land harder than others
+            # per-firing unevenness: each bang lands a bit different, at the
+            # spread measured off the clips. gain switches between bangs
+            # (quarter-cycle offset lands the seam at the fire pulse minimum)
+            idxs = np.floor((phu + np.pi / 4) / (np.pi / 2)).astype(np.int64)
+            uq = np.unique(idxs)
+            # capped at 0.25: above that the measurement is inflated by period
+            # slicing drifting against the pulses over 1000+ firings. uniform,
+            # not gaussian - a bounded spread, so crest doesn't grow with the
+            # number of firings in the window
+            a = np.sqrt(3.0) * min(self.cv_for(rpm), 0.25)
+            g = np.empty(len(uq))
+            for i, u in enumerate(uq):
+                g[i] = self.fire_gain if u == self.fire_idx else \
+                    1 + a * (2 * np.random.rand() - 1)
+            self.fire_idx = uq[-1]
+            self.fire_gain = g[-1]
+            sig = sig * g[np.searchsorted(uq, idxs)]
+
+            # plus a slow sway on top (mic distance / agc drift scale)
             self.aj = 0.85 * self.aj + 0.15 * np.random.randn()
-            sig = sig * (1 + 0.3 * self.aj)
+            sig = sig * (1 + 0.15 * self.aj)
         else:
             sig = 0.25 * np.sin(4 * ph)      # bare firing tone to compare
 
