@@ -26,7 +26,9 @@ import time
 
 import sounddevice as sd
 
-import synth   # builds the measured tables at import
+from engine import EngineSound, output_device
+
+eng = EngineSound()   # measures the recipe from the recordings at startup
 
 CIVIC_IDLE = 750.0
 CIVIC_REDLINE = 6600.0
@@ -45,7 +47,7 @@ def map_rpm(car_rpm):
 
 
 def set_rpm(car_rpm):
-    synth.state["target_rot"] = map_rpm(car_rpm) / 60.0
+    eng.set_rpm(map_rpm(car_rpm))
 
 
 def find_port():
@@ -64,8 +66,7 @@ def status_line(car_rpm, muted):
 
 def gain_step(target):
     # smooth the master gain toward target so mutes/unmutes don't click
-    g = synth.state["gain"]
-    synth.state["gain"] = g + (target - g) * 0.25
+    eng.gain += (target - eng.gain) * 0.25
 
 
 def run_test(seconds=None):
@@ -131,12 +132,12 @@ if __name__ == "__main__":
     VOLUME = args.volume
 
     # start silent; gain fades in once rpm readings arrive
-    synth.state["gain"] = 0.0
+    eng.gain = 0.0
     set_rpm(800)
 
-    stream = sd.OutputStream(samplerate=synth.SR, channels=1,
-                             blocksize=synth.BLOCK, callback=synth.callback,
-                             device=synth.output_device())
+    stream = sd.OutputStream(samplerate=eng.SR, channels=1,
+                             blocksize=eng.BLOCK, callback=eng.callback,
+                             device=output_device())
     stream.start()
     try:
         if args.test:

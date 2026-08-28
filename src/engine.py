@@ -1,0 +1,250 @@
+"""Core engine-sound synthesizer, resynthesized from the recordings.
+
+This is the flagship: the slider app (synth.py), the live-OBD app
+(live_synth.py), and anything else are thin front-ends on top of `EngineSound`.
+Improvements to the sound go here, once, and every front-end inherits them.
+
+At startup EngineSound measures, for each recorded rpm, the amplitude AND phase
+of every partial in the half-order comb (partial k sits at k*(rpm/120); the
+firing frequency is k=8), plus how much broadband noise the real clip has. Then
+`render`/`callback` blend that measured recipe at whatever rpm is asked for.
+
+The phases matter as much as the amplitudes: the real waveform is a coherent
+pressure pulse because the partials are phase-aligned. See how_it_works.md.
+"""
+from pathlib import Path
+
+import numpy as np
+import soundfile as sf
+from scipy.signal import lfilter
+
+SR = 44100
+BLOCK = 512
+
+KMAX = 48                       # partials, half-order spacing (k=8 = firing)
+K = np.arange(1, KMAX + 1)
+N_PERIODS = 6                   # analysis window length, in full engine cycles
+
+LP_B = [0.10]                   # lowpass for the rumble part of the noise
+LP_A = [1.0, -0.90]             # dark - the real texture is smooth, not hissy
+BED_RMS = 0.23                  # rms of the raw noise bed (for normalizing)
+
+AUDIO = Path(__file__).resolve().parent.parent / "data" / "processed_audio"
+
+# clip -> (file, exhaust window start, end)  (end None = to end of clip)
+WINDOWS = {
+    1000: ("1000rpm.wav", 3, None),
+    1500: ("1500rpm.wav", 4, 8),
+    2000: ("2000rpm.wav", 4, 8),
+    2500: ("2500rpm.wav", 5, 9),
+    3000: ("3000rpm.wav", 6, 12),
+    3500: ("3500rpm.wav", 7, 13),
+    4000: ("4000rpm.wav", 5, 11),
+}
+
+
+# ---------------------------------------------------------------------------
+# measurement: pull the recipe out of the recordings
+# ---------------------------------------------------------------------------
+
+def _complex_partials(x, sr, base):
+    """Single-bin DFT at every partial frequency k*base over x."""
+    n = len(x)
+    t = np.arange(n) / sr
+    probes = np.exp(-2j * np.pi * np.outer(K * base, t))
+    return probes @ x * (2.0 / n)
+
+
+def _extract_clip(seg, sr, rpm):
+    """Measure partial amps+phases, noise level, and fit quality for one clip."""
+    # coarse base frequency from the FFT peak near the predicted firing freq
+    mag = np.abs(np.fft.rfft(seg * np.hanning(len(seg))))
+    f = np.fft.rfftfreq(len(seg), 1 / sr)
+    m = (f > rpm / 15 * 0.92) & (f < rpm / 15 * 1.08)
+    base0 = f[m][np.argmax(mag[m])] / 8.0
+
+    cycle = sr / base0                       # samples per full engine cycle
+    n_win = int(round(N_PERIODS * cycle))
+    best = None
+    for s0 in np.linspace(0, len(seg) - n_win, 5).astype(int):
+        # refine base: maximize energy at the strong partials
+        for base in base0 * (1 + np.linspace(-0.015, 0.015, 31)):
+            n = int(round(N_PERIODS * sr / base))
+            if s0 + n > len(seg):
+                continue
+            xx = seg[s0:s0 + n]
+            t = np.arange(n) / sr
+            e = 0.0
+            for k in (6, 8, 16):
+                e += np.abs(np.exp(-2j * np.pi * k * base * t) @ xx) ** 2
+            if best is None or e > best[0]:
+                best = (e, s0, base)
+    _, s0, base = best
+    n = int(round(N_PERIODS * sr / base))
+    x = seg[s0:s0 + n]
+
+    c = _complex_partials(x, sr, base)
+    amps = np.abs(c)
+    phases = np.angle(c)
+    # common time origin: firing partial (k=8) phase = 0
+    phases = phases - (K / 8.0) * phases[7]
+
+    # how well does the tonal stack alone explain the real window?
+    t = np.arange(n) / sr
+    recon = sum(amps[i] * np.cos(2 * np.pi * K[i] * base * t + np.angle(c)[i])
+                for i in range(KMAX))
+    corr = np.corrcoef(x, recon)[0, 1]
+    resid_rms = np.sqrt(max(np.mean(x ** 2) - np.mean(recon ** 2), 0.0))
+    return amps, phases, resid_rms, corr, base
+
+
+def build_table(audio_dir=AUDIO, verbose=False):
+    """Measure the recipe for every clip. Returns (rpms, amps, phases, noise, bases)."""
+    rpms = sorted(WINDOWS)
+    amp_t, phi_t, noise_t, base_t = [], [], [], []
+    for rpm in rpms:
+        fname, a, b = WINDOWS[rpm]
+        xx, sr = sf.read(audio_dir / fname)
+        if xx.ndim > 1:
+            xx = xx.mean(axis=1)
+        b = len(xx) / sr if b is None else b
+        seg = xx[int(a * sr):int(b * sr)]
+        seg = seg - seg.mean()
+        amps, phases, resid, corr, base = _extract_clip(seg, sr, rpm)
+        amp_t.append(amps)
+        phi_t.append(phases)
+        noise_t.append(resid)
+        base_t.append(base)
+        if verbose:
+            print(f"  {rpm:5d} rpm: base {base:6.2f} Hz  fit r={corr:.2f}  "
+                  f"noise {resid:.3f}")
+    return (np.array(rpms, float), np.array(amp_t), np.array(phi_t),
+            np.array(noise_t), np.array(base_t))
+
+
+def output_device():
+    """Pick an audio output. Works around macOS sometimes reporting no default
+    (PortAudio device -1) even though the speakers exist."""
+    import sounddevice as sd
+    try:
+        sd.query_devices(kind="output")
+        return None                      # default is fine
+    except Exception:
+        pass
+    devs = sd.query_devices()
+    outs = [i for i, d in enumerate(devs) if d["max_output_channels"] > 0]
+    if not outs:
+        raise RuntimeError("no audio output device found")
+    for i in outs:
+        if "speaker" in devs[i]["name"].lower():
+            return i
+    return outs[0]
+
+
+# ---------------------------------------------------------------------------
+# the engine
+# ---------------------------------------------------------------------------
+
+class EngineSound:
+    """Measured, rpm-driven exhaust synthesizer. Set the rpm, pull audio."""
+
+    SR = SR
+    BLOCK = BLOCK
+
+    def __init__(self, audio_dir=AUDIO, start_rpm=1500, announce=True):
+        if announce:
+            print("measuring harmonic recipes from the recordings...",
+                  end=" ", flush=True)
+        self.rpms, self.amp_t, self.phi_t, self.noise_t, self.bases = \
+            build_table(audio_dir)
+        if announce:
+            print("done")
+
+        # user-facing controls
+        self.gain = 1.0
+        self.noise = 1.0            # 1.0 = the measured amount of noise
+        self.harmonic = True
+
+        # audio state
+        r = start_rpm / 60.0
+        self.target_rot = r
+        self.cur_rot = r
+        self.phase = 0.0
+        self.phi = self.phases_for(start_rpm).copy()
+        self.lp_zi = np.zeros(1)
+        self.wob = 0.0              # slow rpm wobble (never a perfect tone)
+        self.aj = 0.0               # slow cycle-to-cycle loudness unevenness
+
+    # ---- recipe lookup ----
+
+    def _bracket(self, rpm):
+        j = int(np.clip(np.searchsorted(self.rpms, rpm) - 1, 0,
+                        len(self.rpms) - 2))
+        w = np.clip((rpm - self.rpms[j]) / (self.rpms[j + 1] - self.rpms[j]),
+                    0.0, 1.0)
+        return j, w
+
+    def amps_for(self, rpm):
+        j, w = self._bracket(rpm)
+        return self.amp_t[j] * (1 - w) + self.amp_t[j + 1] * w
+
+    def noise_for(self, rpm):
+        j, w = self._bracket(rpm)
+        return self.noise_t[j] * (1 - w) + self.noise_t[j + 1] * w
+
+    def phases_for(self, rpm):
+        return self.phi_t[int(np.argmin(np.abs(self.rpms - rpm)))]
+
+    # ---- control ----
+
+    def set_rpm(self, rpm):
+        self.target_rot = rpm / 60.0
+
+    # ---- synthesis ----
+
+    def render(self, frames):
+        """Compute the next `frames` mono samples as a float array."""
+        start = self.cur_rot
+        end = start + (self.target_rot - start) * 0.25
+        self.cur_rot = end
+
+        # slight rpm wobble - a held rev drifts, it's never a pure tone
+        self.wob = 0.95 * self.wob + 0.05 * np.random.randn()
+        rot = np.linspace(start, end, frames) * (1 + 0.02 * self.wob)
+        ph = self.phase + np.cumsum(2 * np.pi * rot / SR)
+        # partials run at (k/2)*ph, so the full cycle is 4*pi of ph - wrapping
+        # at 2*pi would sign-flip every odd (half-order) partial
+        self.phase = ph[-1] % (4 * np.pi)
+        rpm = 0.5 * (start + end) * 60
+
+        if self.harmonic:
+            # glide each partial's phase toward the nearest measured set
+            tgt = self.phases_for(rpm)
+            d = (tgt - self.phi + np.pi) % (2 * np.pi) - np.pi
+            self.phi = self.phi + 0.08 * d
+
+            amps = self.amps_for(rpm)
+            tonal = np.zeros(frames)
+            for i, k in enumerate(K):
+                tonal += amps[i] * np.sin((k / 2.0) * ph + self.phi[i])
+
+            # broadband turbulence at the measured level, pulsed at firing
+            nz = np.random.randn(frames)
+            low, self.lp_zi = lfilter(LP_B, LP_A, nz, zi=self.lp_zi)
+            bed = (low + 0.05 * nz) / BED_RMS
+            fire = np.exp(2.5 * (np.cos(4 * ph) - 1.0))
+            sig = tonal + self.noise_for(rpm) * self.noise * bed * (0.75 + 0.25 * fire)
+
+            # cycle-to-cycle unevenness: some bangs land harder than others
+            self.aj = 0.85 * self.aj + 0.15 * np.random.randn()
+            sig = sig * (1 + 0.3 * self.aj)
+        else:
+            sig = 0.25 * np.sin(4 * ph)      # bare firing tone to compare
+
+        # gain drives INTO the tanh: past ~2 it gets louder and grittier
+        # (saturates) instead of clipping
+        return np.tanh(sig * self.gain)
+
+    def callback(self, outdata, frames, time, status):
+        """sounddevice OutputStream callback."""
+        outdata[:, 0] = self.render(frames).astype(np.float32)
