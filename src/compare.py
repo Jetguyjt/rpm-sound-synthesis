@@ -57,7 +57,7 @@ def best_corr(real, gen, sr, base):
     s = c1[n:] - c1[:-n]
     var = (c2[n:] - c2[:-n]) - s ** 2 / n
     ncc = num / np.sqrt(np.maximum(var, 1e-12) * np.sum(tpl ** 2))
-    return float(np.max(ncc))
+    return float(np.max(ncc)), int(np.argmax(ncc))
 
 
 def main():
@@ -77,13 +77,13 @@ def main():
         gen = render(eng, true_rpm)
         rr, rc, rh, rf = metrics(real[:int(4 * sr)], sr)   # same length as gen
         gr, gc, gh, gf = metrics(gen, SR)
-        corr = best_corr(real, gen, sr, eng.bases[i])
+        corr, off = best_corr(real, gen, sr, eng.bases[i])
         print(f"  {rpm:5d}  {rr:.3f}/{gr:.3f}  {rc:5.2f}/{gc:5.2f}  "
               f"{100*rh:4.1f}/{100*gh:4.1f}  {rf:.1e}/{gf:.1e}  {corr:5.2f}")
 
         if args.save:
             sf.write(REF / f"generated_{rpm}rpm.wav", gen, SR)
-            overlay(real, gen, sr, rpm, eng.bases[i])
+            overlay(real[off:], gen, sr, rpm, eng.bases[i])
 
 
 def overlay(real, gen, sr, rpm, base):
