@@ -3,6 +3,8 @@
 # Python cache
 __pycache__/
 *.pyc
+# notebook autosaves
+.ipynb_checkpoints/
 # Mac system files
 .DS_Store
 # Raw and generated media/data should stay local for now
