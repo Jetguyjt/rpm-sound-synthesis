@@ -122,10 +122,13 @@ def _noise_floor_bands(seg, sr, base):
     return np.sqrt(np.percentile(np.array(per_chunk), 30, axis=0))
 
 
-def _firing_cv(seg, sr, base):
+def _firing_stats(seg, sr, base):
     """Cycle-to-cycle spread of the firing bangs (std/mean of per-firing
     envelope peaks, slow drift removed). Real bangs land uneven - measured at
-    0.14-0.35 across the clips, rising with rpm."""
+    0.14-0.35 across the clips, rising with rpm. The distribution is also
+    right-skewed: a few percent of bangs land 1.5-2x the median, and those
+    outliers are most of the crest in a seconds-long window. Returns
+    (cv, fraction of big bangs, big-bang size as a ratio to the median)."""
     f0 = 8 * base
     sos = butter(2, [0.6 * f0, 3.5 * f0], "bandpass", fs=sr, output="sos")
     env = np.abs(hilbert(sosfiltfilt(sos, seg)))
@@ -133,7 +136,14 @@ def _firing_cv(seg, sr, base):
     peaks = np.array([env[int(i * p):int((i + 1) * p)].max()
                       for i in range(int(len(env) / p))])
     slow = median_filter(peaks, size=15, mode="nearest")
-    return float(np.std(peaks - slow) / np.mean(peaks))
+    r = peaks / slow
+    med = np.median(r)
+    cv = float(np.std(peaks - slow) / np.mean(peaks))
+    big = float(np.mean(r > 1.5 * med))
+    # tail top = the loudest observed bang, not a percentile - the rare
+    # loudest one is exactly what sets the crest of a seconds-long window
+    tail = float(np.clip(r.max() / med, 1.55, 2.1))
+    return cv, big, tail
 
 
 def _fit_pipe_filter(amp_t, bases):
@@ -167,7 +177,8 @@ def _fit_pipe_filter(amp_t, bases):
 
 def build_table(audio_dir=AUDIO, verbose=False):
     """Measured recipes, cached. Re-measures when the wavs or this file change."""
-    keys = ("rpms", "amps", "phases", "noise", "bases", "cv", "filt_f", "filt_h")
+    keys = ("rpms", "amps", "phases", "noise", "bases", "cv", "big",
+            "filt_f", "filt_h")
     stamp = np.array([max((audio_dir / f).stat().st_mtime
                           for f, _, _ in WINDOWS.values()),
                       Path(__file__).stat().st_mtime])
@@ -189,7 +200,7 @@ def _measure_all(audio_dir, verbose=False):
     so the resonance stays put in absolute frequency instead of getting
     smeared by the rpm interpolation."""
     rpms = sorted(WINDOWS)
-    amp_t, phi_t, noise_t, base_t, cv_t = [], [], [], [], []
+    amp_t, phi_t, noise_t, base_t, cv_t, big_t = [], [], [], [], [], []
     for rpm in rpms:
         fname, a, b = WINDOWS[rpm]
         xx, sr = sf.read(audio_dir / fname)
@@ -204,7 +215,9 @@ def _measure_all(audio_dir, verbose=False):
         phi_t.append(phases)
         noise_t.append(bands)
         base_t.append(base)
-        cv_t.append(_firing_cv(seg, sr, base))
+        cv, big, tail = _firing_stats(seg, sr, base)
+        cv_t.append(cv)
+        big_t.append((big, tail))
         if verbose:
             print(f"  {rpm:5d} rpm: base {base:6.2f} Hz  fit r={corr:.2f}  "
                   f"floor rms {np.sqrt((bands**2).sum()):.4f}  (old resid {resid:.3f})")
@@ -219,6 +232,7 @@ def _measure_all(audio_dir, verbose=False):
         "noise": np.array(noise_t),
         "bases": np.array(base_t),
         "cv": np.array(cv_t),
+        "big": np.array(big_t),
         "filt_f": filt_f,
         "filt_h": filt_h,
     }
@@ -264,6 +278,7 @@ class EngineSound:
         self.noise_t = tab["noise"]
         self.bases = tab["bases"]
         self.cv_t = tab["cv"]
+        self.big_t = tab["big"]
         self.filt_f = tab["filt_f"]
         self.filt_h = tab["filt_h"]
         if announce:
@@ -330,6 +345,10 @@ class EngineSound:
     def cv_for(self, rpm):
         j, w = self._bracket(rpm)
         return self.cv_t[j] * (1 - w) + self.cv_t[j + 1] * w
+
+    def big_for(self, rpm):
+        j, w = self._bracket(rpm)
+        return self.big_t[j] * (1 - w) + self.big_t[j + 1] * w
 
     def phases_for(self, rpm):
         return self.phi_t[int(np.argmin(np.abs(self.rpms - rpm)))]
@@ -405,10 +424,18 @@ class EngineSound:
             # not gaussian - a bounded spread, so crest doesn't grow with the
             # number of firings in the window
             a = np.sqrt(3.0) * min(self.cv_for(rpm), 0.25)
+            # plus the measured chance of a big bang, 1.5x-tail the median -
+            # the right tail of the real distribution, and where most of the
+            # crest in a seconds-long window comes from
+            pbig, tail = self.big_for(rpm)
             g = np.empty(len(uq))
             for i, u in enumerate(uq):
-                g[i] = self.fire_gain if u == self.fire_idx else \
-                    1 + a * (2 * np.random.rand() - 1)
+                if u == self.fire_idx:
+                    g[i] = self.fire_gain
+                elif np.random.rand() < pbig:
+                    g[i] = 1.5 + (tail - 1.5) * np.random.rand()
+                else:
+                    g[i] = 1 + a * (2 * np.random.rand() - 1)
             self.fire_idx = uq[-1]
             self.fire_gain = g[-1]
             sig = sig * g[np.searchsorted(uq, idxs)]

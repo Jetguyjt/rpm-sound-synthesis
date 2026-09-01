@@ -232,3 +232,27 @@ trajectory is in data/rpm_labels/pull_rpm.csv.
 recipes cache to outputs/recipes_cache.npz, re-measured only when the wavs or
 engine.py change - startup is instant now. compare overlays align at best lag
 before plotting so you can actually see the pulse-for-pulse tracking.
+## phase 5: the big bangs
+
+the crest gap at 2000 (real 4.45, synth ~3.3) has been bugging me. suspects in
+order: not enough partials, then the firing spread. extended the comb recon of
+the real clips to 128 partials as a test - crest didn't move, and only ~1% of
+real energy sits above the k=48 line, so kmax is off the hook.
+
+the actual answer is in the per-firing peak distribution. it isn't just a
+spread, it's skewed: at 2000-3500 a few percent of bangs land 1.5-2x the
+median, and the single loudest bang in a window is basically what sets a
+seconds-long crest. my bounded uniform (capped so crest wouldn't grow with
+window length) was clipping exactly that tail off.
+
+so measurement now also grabs the fraction of big bangs and how big the
+biggest one is (max/median, capped at 2.1), per clip. synthesis rolls that
+dice per firing: usually the uniform spread, occasionally a big one. crest at
+2000 now walks 3.2-3.7 across renders vs the real 4.45 - and that real number
+is one 4-second draw; the 3000 clip is long enough to slide the window and its
+crest swings 3.2-4.1, which the synth now matches (3.9-4.5). so the shapes
+overlap, the 2000 target was partly a lucky loud window.
+
+leftover: hf% at 3000 reads 41 vs the real 51 even though the measured recipe
+itself is at 46 - a few points die in the tanh and under the noise bed. not
+chasing it yet.
