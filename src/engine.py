@@ -272,7 +272,10 @@ class EngineSound:
             print("measuring harmonic recipes from the recordings...",
                   end=" ", flush=True)
         tab = build_table(audio_dir)
-        self.rpms = tab["rpms"]
+        # interpolation grid = each clip's MEASURED rpm, not its nominal
+        # label - the "3000" clip is really ~3060, and keying recipes to the
+        # labels blends every clip with its neighbor even at its own rpm
+        self.rpms = tab["bases"] * 120.0
         self.amp_t = tab["amps"]
         self.phi_t = tab["phases"]
         self.noise_t = tab["noise"]
@@ -331,16 +334,31 @@ class EngineSound:
                     0.0, 1.0)
         return j, w
 
+    def _over_ceiling(self, rpm):
+        # how far past the last measured clip, in thousands of rpm (capped).
+        # nothing is recorded up there, so everything keyed off this is
+        # heuristic - only the pipe filter re-coloring the climbing partials
+        # is real
+        return min(max(rpm - self.rpms[-1], 0.0), 2500.0) / 1000.0
+
     def amps_for(self, rpm):
         # interpolate the source recipe, then put the pipe coloration back on
         # at this rpm's actual partial frequencies
         j, w = self._bracket(rpm)
         src = self.amp_t[j] * (1 - w) + self.amp_t[j + 1] * w
-        return src * np.interp(K * rpm / 120.0, self.filt_f, self.filt_h)
+        amps = src * np.interp(K * rpm / 120.0, self.filt_f, self.filt_h)
+        x = self._over_ceiling(rpm)
+        if x:
+            # past the ceiling: gently louder (+2.5 dB per 1000 rpm, drives
+            # the tanh harder = grittier) and tilted brighter
+            amps = amps * 10 ** (2.5 * x / 20) \
+                * (1 + 0.25 * x * np.clip((K - 8) / 16.0, 0, 1))
+        return amps
 
     def noise_for(self, rpm):
         j, w = self._bracket(rpm)
-        return self.noise_t[j] * (1 - w) + self.noise_t[j + 1] * w
+        return (self.noise_t[j] * (1 - w) + self.noise_t[j + 1] * w) \
+            * (1 + 0.2 * self._over_ceiling(rpm))
 
     def cv_for(self, rpm):
         j, w = self._bracket(rpm)

@@ -256,3 +256,37 @@ overlap, the 2000 target was partly a lucky loud window.
 leftover: hf% at 3000 reads 41 vs the real 51 even though the measured recipe
 itself is at 46 - a few points die in the tanh and under the noise bed. not
 chasing it yet.
+
+## phase 6: no new data, so squeeze the old
+
+can't record anything new for now, so this round is all code against the same
+seven clips.
+
+### the label lie
+
+each recipe was keyed to its clip's nominal rpm (1000, 2000, ...) but the
+measured rpms are 1054, 2078, 3053... so playing "3000" was actually blending
+the 3000 recipe with 13% of the 3500 one - every clip got diluted by its
+neighbor at its own rpm. the interpolation grid is now the measured rpms.
+hf at 3000 went 41 -> 45 (the recipe itself holds 46, real is 51), rms and
+crest at the low end snapped into place, corr up a notch mid-range. cheapest
+fix of the whole project.
+
+### tried and thrown away
+
+multi-window recipe measurement (median / rms-mean / best-3 pooling across 7
+windows per clip): phase coherence between windows is only 0.5-0.9 so complex
+averaging shrinks everything, and amp pooling diluted the recipes and dropped
+rms 10-20%. the single best-window pick was already doing the right thing.
+reverted. also checked extrapolating per-partial amp trends above 4000: source
+level and centroid wander with no rpm trend at all - the phone agc flattened
+whatever loudness progression existed, there's nothing to fit.
+
+### past the ceiling
+
+above the last measured clip the recipe used to freeze - only the partials
+sliding under the fixed pipe filter changed. now there's a declared heuristic
+on top (same spirit as the load tilt): +2.5 dB per 1000 rpm into the tanh so
+it grits up, a slight brightening tilt, a bit more noise, capped 2500 past the
+ceiling. the slider to 8000 actually goes somewhere now.
+demo: outputs/demo_sweep_redline.wav, 1000->7000 pull with an overrun fall.
