@@ -339,7 +339,7 @@ class EngineSound:
         # nothing is recorded up there, so everything keyed off this is
         # heuristic - only the pipe filter re-coloring the climbing partials
         # is real
-        return min(max(rpm - self.rpms[-1], 0.0), 2500.0) / 1000.0
+        return min(max(rpm - self.rpms[-1], 0.0), 4000.0) / 1000.0
 
     def amps_for(self, rpm):
         # interpolate the source recipe, then put the pipe coloration back on
@@ -349,16 +349,26 @@ class EngineSound:
         amps = src * np.interp(K * rpm / 120.0, self.filt_f, self.filt_h)
         x = self._over_ceiling(rpm)
         if x:
-            # past the ceiling: gently louder (+2.5 dB per 1000 rpm, drives
-            # the tanh harder = grittier) and tilted brighter
-            amps = amps * 10 ** (2.5 * x / 20) \
-                * (1 + 0.25 * x * np.clip((K - 8) / 16.0, 0, 1))
+            # past the ceiling: louder (+2 dB per 1000 rpm, drives the tanh
+            # harder = grittier) and the energy migrates UP the comb - at
+            # 8000 a v8 is dominated by the 2-5 kHz partials, not the firing
+            # fundamental. the tilt is energy-preserving (renormalized) so
+            # it moves the scream up without also stacking loudness on top
+            # of the dB ramp
+            e0 = np.sum(amps ** 2)
+            amps = amps * (K / 8.0) ** (0.35 * x)
+            amps = amps * np.sqrt(e0 / np.sum(amps ** 2)) * 10 ** (2.0 * x / 20)
         return amps
 
     def noise_for(self, rpm):
         j, w = self._bracket(rpm)
-        return (self.noise_t[j] * (1 - w) + self.noise_t[j + 1] * w) \
-            * (1 + 0.2 * self._over_ceiling(rpm))
+        bands = self.noise_t[j] * (1 - w) + self.noise_t[j + 1] * w
+        x = self._over_ceiling(rpm)
+        if x:
+            # more turbulence up top, and mostly hiss (intake roar,
+            # valvetrain thrash live in the top bands)
+            bands = bands * (1 + x * np.array([0.1, 0.15, 0.25, 0.45, 0.6]))
+        return bands
 
     def cv_for(self, rpm):
         j, w = self._bracket(rpm)
@@ -384,9 +394,12 @@ class EngineSound:
         end = start + (self.target_rot - start) * 0.25
         self.cur_rot = end
 
-        # slight rpm wobble - a held rev drifts, it's never a pure tone
+        # slight rpm wobble - a held rev drifts, it's never a pure tone.
+        # near the limit the engine gets ragged: combustion goes less
+        # repeatable, so the wobble deepens with rpm past the ceiling
+        xc = self._over_ceiling(0.5 * (start + end) * 60)
         self.wob = 0.95 * self.wob + 0.05 * np.random.randn()
-        rot = np.linspace(start, end, frames) * (1 + 0.02 * self.wob)
+        rot = np.linspace(start, end, frames) * (1 + (0.02 + 0.008 * xc) * self.wob)
         cum = np.cumsum(2 * np.pi * rot / SR)
         ph = self.phase + cum
         phu = self.fire_ph + cum        # unwrapped copy, counts firings
@@ -441,11 +454,14 @@ class EngineSound:
             # slicing drifting against the pulses over 1000+ firings. uniform,
             # not gaussian - a bounded spread, so crest doesn't grow with the
             # number of firings in the window
-            a = np.sqrt(3.0) * min(self.cv_for(rpm), 0.25)
+            # firing spread widens past the ceiling too - unmeasured, but
+            # every engine fires more uneven the closer it runs to its limit
+            a = np.sqrt(3.0) * min(self.cv_for(rpm) + 0.03 * xc, 0.32)
             # plus the measured chance of a big bang, 1.5x-tail the median -
             # the right tail of the real distribution, and where most of the
             # crest in a seconds-long window comes from
             pbig, tail = self.big_for(rpm)
+            pbig = min(pbig + 0.02 * xc, 0.2)
             g = np.empty(len(uq))
             for i, u in enumerate(uq):
                 if u == self.fire_idx:
@@ -460,7 +476,7 @@ class EngineSound:
 
             # plus a slow sway on top (mic distance / agc drift scale)
             self.aj = 0.85 * self.aj + 0.15 * np.random.randn()
-            sig = sig * (1 + 0.15 * self.aj) * (1 + 0.25 * lt)
+            sig = sig * (1 + (0.15 + 0.03 * xc) * self.aj) * (1 + 0.25 * lt)
         else:
             sig = 0.25 * np.sin(4 * ph)      # bare firing tone to compare
 

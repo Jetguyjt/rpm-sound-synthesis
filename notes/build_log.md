@@ -286,7 +286,18 @@ whatever loudness progression existed, there's nothing to fit.
 
 above the last measured clip the recipe used to freeze - only the partials
 sliding under the fixed pipe filter changed. now there's a declared heuristic
-on top (same spirit as the load tilt): +2.5 dB per 1000 rpm into the tanh so
-it grits up, a slight brightening tilt, a bit more noise, capped 2500 past the
-ceiling. the slider to 8000 actually goes somewhere now.
+on top (same spirit as the load tilt), capped 4000 past the ceiling so the
+slider to 8000 actually goes somewhere:
+- +2 dB per 1000 rpm into the tanh so it grits up
+- the energy walks up the comb. first cut was a flat brightening on top of
+  the dB ramp, which just stacked loudness. now it's a (k/8)^0.35x tilt
+  renormalized to the same energy, then the dB ramp on top - so the scream
+  moves up (centroid k 8 at 4000 -> 22 at 8000) without doubling up on gain.
+  a v8 at 8000 is the 2-5 kHz partials, not the firing fundamental
+- noise bed grows per band, mostly the top ones (intake roar, valvetrain)
+- everything that makes a held rev ragged widens a bit: rpm wobble, the
+  per-firing spread, the big-bang odds, the slow sway
+
+all of it unmeasured, marked as such in the code. it's what my ear says a
+limiter-less version of the same engine does, nothing more.
 demo: outputs/demo_sweep_redline.wav, 1000->7000 pull with an overrun fall.
