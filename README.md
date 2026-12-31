@@ -1,8 +1,29 @@
 # RPM Sound Synthesis
-This project analyzes real car exhaust recordings and builds a simplified RPM-driven sound model.
-The goal is to understand exhaust sound as a physical signal, using waveform plots, FFTs, spectrograms, harmonics, and listening comparisons.
-This is a math and engineering project. Python is the tool used to analyze, model, and compare the sound.
-## Current Status
-Synth working: measures each recording's harmonic recipe at startup and plays it back live, driven by an rpm slider (src/synth.py) or real car rpm over OBD-II (src/live_synth.py). Notes on the math and the build are in notes/.
-## Core Pipeline
-real exhaust recording -> signal analysis -> model -> generated sound -> real-vs-generated comparison
+
+I recorded the exhaust of a Cadillac CT5-V Blackwing, analyzed the recordings using Fourier transforms, and recreated the sound in Python. I then hooked it up to my Honda Civic so the sound changes with the car’s actual RPM.
+
+## How it works
+
+I recorded the exhaust at different RPMs from 1000 to 4000. I used Fourier transforms to find the frequencies that make up the sound, along with their amplitudes and phases.
+
+The synth uses these measurements to generate sound in real time and interpolates between recordings as the RPM changes. Anything above 4000 RPM is extrapolated.
+
+## Try it yourself
+
+You'll need Python with Tkinter and a working audio output. I tested this on macOS with Python 3.13.
+
+Download the project, open a terminal in the project folder and run:
+
+```bash
+python3.13 -m venv .venv
+.venv/bin/python -m pip install numpy scipy soundfile sounddevice
+.venv/bin/python src/synth.py
+```
+
+Start with your volume low and move the RPM slider around. No car or additional hardware is needed.
+
+## Running it in my car
+
+I used an OBDLink EX connected to my Honda Civic Si's OBD-II port to read live RPM data. I mapped the Civic's idle and redline to the Blackwing's so the two rev ranges line up.
+
+The code for this is in [live_synth.py](src/live_synth.py).
